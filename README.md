@@ -1,6 +1,6 @@
 # chanpro-Scraping
 
-`public.users.program_urls` に番組 URL が登録されているユーザーを対象に、閲覧数といいね数を取得します。URL と同じ順序で `program_views` と `program_likes` を更新します。取得できない URL があるユーザーや、実行中に URL 配列が変更されたユーザーは更新をスキップし、ワークフローに失敗を報告します。
+`public.users.program_urls` に番組 URL が登録されているユーザーを対象に、閲覧数といいね数を取得します。URL と同じ順序で `program_views` と `program_likes` を更新します。取得できない URL があるユーザーや、実行中に URL 配列が変更されたユーザーは更新をスキップします。スキップ件数はログに出力し、DBエラーが発生した場合はワークフローを失敗扱いにします。
 
 ## GitHub Actions
 

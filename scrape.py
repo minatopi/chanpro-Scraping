@@ -80,6 +80,7 @@ def update_users(page, database_url):
         conn.commit()
 
         cache = {}
+        skipped = 0
         failures = 0
         updated = 0
         for user_id, urls in users:
@@ -96,7 +97,7 @@ def update_users(page, database_url):
                         )
                         cache[url] = None
             if any(cache[url] is None for url in urls):
-                failures += 1
+                skipped += 1
                 continue
 
             views, likes = zip(*(cache[url] for url in urls))
@@ -111,12 +112,12 @@ def update_users(page, database_url):
                         (list(views), list(likes), user_id, urls),
                     )
                 updated += result.rowcount
-                failures += result.rowcount == 0
+                skipped += result.rowcount == 0
             except psycopg.Error as exc:
                 logging.error("User update failed (SQLSTATE %s)", exc.sqlstate)
                 failures += 1
 
-    logging.info("Updated %d user(s). Skipped or failed %d user(s).", updated, failures)
+    logging.info("Updated %d user(s). Skipped %d. Database update failures: %d.", updated, skipped, failures)
     return int(failures > 0)
 
 
