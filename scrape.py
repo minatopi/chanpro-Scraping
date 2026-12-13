@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import TimeoutError as BrowserTimeout
 from playwright.sync_api import sync_playwright
 
 
@@ -13,6 +14,10 @@ SELECTORS = (
     ".bubble-element.Text.baTczl1.bubble-r-vertical-center",
 )
 COUNT = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)")
+
+
+class ScrapeError(ValueError):
+    pass
 
 
 def parse_count(text):
@@ -27,24 +32,42 @@ def parse_count(text):
 
 def scrape(page, url):
     if not url:
-        raise ValueError("Empty program URL")
-    parsed = urlsplit(url)
+        raise ScrapeError("Empty program URL")
+    url = url.strip()
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        raise ScrapeError("Invalid program URL") from None
     if parsed.scheme != "https" or parsed.netloc != "chanpro.jp":
-        raise ValueError("Expected an HTTPS chanpro.jp URL")
-    response = page.goto(url, wait_until="domcontentloaded")
-    if response is None or not response.ok:
-        raise ValueError("Program page did not return a successful response")
-    counts = []
-    for selector in SELECTORS:
-        page.wait_for_function(
-            """selector => {
-                const element = document.querySelector(selector);
-                return element && /^[0-9][0-9,]*$/.test(element.innerText.trim());
-            }""",
-            arg=selector,
-        )
-        counts.append(parse_count(page.locator(selector).inner_text()))
-    return tuple(counts)
+        raise ScrapeError("Expected an HTTPS chanpro.jp URL")
+
+    for attempt in range(2):
+        stage = "page navigation"
+        try:
+            response = page.goto(url, wait_until="domcontentloaded")
+            if response is None:
+                raise ScrapeError("Program page returned no HTTP response")
+            if (response.status == 429 or response.status >= 500) and attempt == 0:
+                continue
+            if not response.ok:
+                raise ScrapeError(f"Program page returned HTTP {response.status}")
+            counts = []
+            for stage, selector in zip(("views", "likes"), SELECTORS):
+                page.wait_for_function(
+                    """selector => {
+                        const element = document.querySelector(selector);
+                        return element && /^[0-9][0-9,]*$/.test(element.innerText.trim());
+                    }""",
+                    arg=selector,
+                )
+                counts.append(parse_count(page.locator(selector).inner_text()))
+            return tuple(counts)
+        except BrowserTimeout:
+            if attempt == 1:
+                raise ScrapeError(f"Timed out waiting for {stage} after two attempts") from None
+        except BrowserError:
+            if attempt == 1:
+                raise ScrapeError(f"Browser error during {stage} after two attempts") from None
 
 
 def update_users(page, database_url):
@@ -60,12 +83,17 @@ def update_users(page, database_url):
         failures = 0
         updated = 0
         for user_id, urls in users:
-            for url in dict.fromkeys(urls):
+            for position, url in enumerate(urls, start=1):
                 if url not in cache:
                     try:
                         cache[url] = scrape(page, url)
-                    except (BrowserError, ValueError) as exc:
-                        logging.warning("Program scrape failed (%s)", type(exc).__name__)
+                    except ValueError as exc:
+                        logging.warning(
+                            "Program scrape failed (user %s, URL position %d): %s",
+                            user_id,
+                            position,
+                            exc,
+                        )
                         cache[url] = None
             if any(cache[url] is None for url in urls):
                 failures += 1
